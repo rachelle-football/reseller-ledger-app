@@ -8009,7 +8009,17 @@ function supNoBill(acc){ return !!acc && !(Number(acc.amount) > 0) && !Object.ke
 function jeanSeedAccounts(){
   if (STATE.jeanSeeded || !hasFinance() || !STATE.suppliersLoaded || !db) return;
   STATE.jeanSeeded = true;
-  if ((STATE.allSuppliers || []).some(function(x){ return x.id === "jean-pros"; })) return;
+  var pros = (STATE.allSuppliers || []).filter(function(x){ return x.id === "jean-pros"; })[0];
+  if (pros){
+    // 16 Dec 2026 (asked by the owner): Pros starts in December 2026 with $15,000 owed from before and a $3,000 monthly bill.
+    // Runs once — only while the account still has the first set-up (start January 2026, nothing owed from before).
+    var pa = pros.account || {};
+    if (pa.start === "2026-01" && !(Number(pa.opening) > 0)){
+      db.doc("suppliers/jean-pros").update({account:Object.assign({}, pa, {on:true, amount:3000, currency:pa.currency || "USD", start:"2026-12", opening:15000, overrides:pa.overrides || {}}), updatedAt:new Date().toISOString()})
+        .catch(function(){ STATE.jeanSeeded = false; });
+    }
+    return;
+  }
   var now = new Date().toISOString();
   db.doc("suppliers/jean-pros").set(withOrg({name:"Pros", company:"Libancom", category:"", contact:"", phone:"", notes:"", jeanPage:true, jeanOrder:2,
     account:{on:true, amount:0, currency:"USD", start:"2026-01", opening:0, overrides:{}}, createdAt:now, updatedAt:now})).catch(function(){ STATE.jeanSeeded = false; });
