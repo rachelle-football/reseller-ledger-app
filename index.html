@@ -10395,24 +10395,25 @@ function buildJeanDashboard(month, st, who){
 
   var H = jeanHouse(), now = localToday().slice(0,7);
   var bLate = bOpen.filter(function(x){ return x.late; }).length, lLate = lOpen.filter(function(x){ return x.late; }).length;
-  var block = function(big, small, red, onclick){ return el("div",{style:"cursor:pointer; padding:8px 0; border-bottom:1px solid var(--line);", onclick:onclick},[
-    el("div",{style:"font-size:22px; font-weight:800;" + (red ? " color:var(--bad);" : "")},[big]), el("div",{style:"font-size:13px; color:var(--ink); margin-top:2px;"},[small])]); };
+  // each account: its name first, then (big, red) what was paid this month, then (small, black) what is left / the total
+  var block = function(title, paidNow, rest, onclick, last){ return el("div",{style:"cursor:pointer; padding:10px 0;" + (last ? "" : " border-bottom:1px solid var(--line);"), onclick:onclick},[
+    el("div",{style:"font-size:15px; font-weight:800; color:var(--ink);"},[title]),
+    el("div",{style:"display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin-top:2px;"},[
+      el("span",{style:"font-size:22px; font-weight:800; color:var(--bad);"},[paidNow]), el("span",{style:"font-size:12.5px; color:var(--ink-soft);"},["paid this month"])]),
+    el("div",{style:"font-size:13.5px; color:var(--ink); margin-top:2px;"},[rest])]); };
   var eSups = hasFinance() ? (STATE.jeanSuppliers || []) : [];
   var energyBlocks = eSups.map(function(sp){
     var est = supStatement(sp); if (!est) return null;
     var ecur = est.cur, nowM = est.months.filter(function(x){ return x.m === localToday().slice(0,7); })[0];
     // big red = paid this month; small black line under it = what is still owed (or the total paid when there is no bill)
-    if (supNoBill(est.acc)) return block(moneyC(nowM ? nowM.paid : 0, ecur), sp.name + " — paid this month · " + moneyC(est.totalPaid, ecur) + " paid in total", true, go("sup-" + sp.id));
-    return block(moneyC(nowM ? nowM.paid : 0, ecur), sp.name + " — paid this month · still owed " + moneyC(Math.max(est.balance, 0), ecur), true, go("sup-" + sp.id));
+    if (supNoBill(est.acc)) return block(sp.name, moneyC(nowM ? nowM.paid : 0, ecur), "Paid in total: " + moneyC(est.totalPaid, ecur), go("sup-" + sp.id));
+    return block(sp.name, moneyC(nowM ? nowM.paid : 0, ecur), "Still owed: " + moneyC(Math.max(est.balance, 0), ecur), go("sup-" + sp.id));
   });
   var right = el("div",{class:"panel"},[el("h2",{},[energyBlocks.length ? eSups.map(function(x){ return x.name; }).join(", ") + " & house" : "House"])
   ].concat(energyBlocks).concat([
     (function(){
       var hPaidNow = jRound(H.pays.filter(function(p){ return jeanHousePayMonth(p) === now; }).reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0));
-      return el("div",{style:"cursor:pointer; padding:8px 0;", onclick:go("house")},[
-        el("div",{style:"font-size:22px; font-weight:800; color:var(--bad);"},[money(hPaidNow)]),
-        el("div",{style:"font-size:13px; color:var(--ink); margin-top:2px;"},["House — paid this month · " + money(H.paid) + " paid in total" + (H.info && H.price ? " · " + money(H.left) + " left" : "")])
-      ]);
+      return block("House", money(hPaidNow), "Paid in total: " + money(H.paid) + (H.info && H.price ? " · Left to pay: " + money(H.left) : ""), go("house"), true);
     })()
   ]));
   w.appendChild(el("div",{style:"display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px;"},[left, right]));
