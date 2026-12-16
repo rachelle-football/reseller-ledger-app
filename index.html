@@ -830,7 +830,7 @@ var STATE = {
   projects:[], projectsLoaded:false, selectedProjectId:null, showProjectForm:false, editingProject:false, projectSearch:"", projectStatus:"all", prefillProjectId:"",
   security:null, idleWarning:false, showPasswordPanel:false, pwBusy:false,
   repKind:"pl", repYear:new Date().toISOString().slice(0,4), repPayKey:null, repPayLoaded:false, repPayslips:{},
-  colType:"all", colBucket:"all", colSort:"age", colSearch:"",
+  colType:"all", colBucket:"all", colSort:"age", colSearch:"", colView:"months", colMonth:"", colPaid:"all", colPay:"",
   purchaseOrders:[], purchaseOrdersLoaded:false, poView:"list", selectedPoId:null, poDraft:null, poStatus:"all", poSearch:"", poReceiving:false,
   activity:[], activityLoaded:false, actTab:"log", actMonth:new Date().toISOString().slice(0,7), actSection:"all", actUser:"all", actAction:"all", actSearch:"",
   backupInfo:null, backupBusy:false,
@@ -9712,10 +9712,189 @@ function exportCollectionsCsv(rows){
   downloadTextFile(out.join("\n"), "aging-report-" + slugify(STATE.company) + "-" + localToday() + ".csv");
 }
 
+/* ---- Collections, month by month: for one month at a time, what each reseller owed from before, what was charged
+   (recharges) that month, what he paid that month and what is still owed at the end of the month. Payments can be
+   added right here, on each reseller's line (saved in his ledger like any other payment). Invoices show when they
+   have something in that month (charged on the issue date, collected on the date they were marked paid). */
+function r2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
+function colMonthNow(){ return localToday().slice(0,7); }
+function colShiftMonth(m, d){ return addMonthsISO(m + "-01", d).slice(0,7); }
+function colItems(){
+  var items = [];
+  STATE.resellers.forEach(function(r){
+    if ((r.company || "Libancom") !== STATE.company) return;
+    var ev = (STATE.dashLedgers[r.id] || []).map(function(e){ return {date:String(e.date || "").slice(0,10), debit:e.kind === "debit", amount:Number(e.amount) || 0, method:e.method || ""}; });
+    items.push({key:"r-" + r.id, type:"reseller", name:r.name || "—", phone:r.phone || "", ev:ev, obj:r});
+  });
+  STATE.invoices.forEach(function(inv){
+    if ((inv.company || "Libancom") !== STATE.company) return;
+    var amt = invoiceAmount(inv); if (amt <= 0.005) return;
+    var ev = [{date:invoiceIssueMonth(inv) + "-01", debit:true, amount:amt}];
+    if (inv.status === "paid") ev.push({date:invoicePaidMonth(inv) + "-01", debit:false, amount:amt, method:inv.paidMethod || ""});
+    items.push({key:"i-" + inv.id, type:"invoice", name:(inv.clientName || "—") + " · " + (inv.invoiceNumber || ""), phone:inv.clientPhone || "", ev:ev, obj:inv});
+  });
+  return items;
+}
+function colMonthOf(item, month){
+  var o = {open:0, charged:0, paid:0, cash:0, wish:0, other:0, payments:0};
+  item.ev.forEach(function(e){
+    var m = e.date.slice(0,7); if (!m) return;
+    if (m < month) o.open += e.debit ? e.amount : -e.amount;
+    else if (m === month){
+      if (e.debit) o.charged += e.amount;
+      else { o.paid += e.amount; o.payments++; o[e.method === "wish" ? "wish" : (e.method === "cash" || !e.method ? "cash" : "other")] += e.amount; }
+    }
+  });
+  ["open","charged","paid","cash","wish","other"].forEach(function(k){ o[k] = r2(o[k]); });
+  o.close = r2(o.open + o.charged - o.paid);
+  return o;
+}
+function colPayDate(month){
+  var now = colMonthNow();
+  return month === now ? localToday() : (month < now ? sheetLastDay(month) : month + "-01");
+}
+function colSavePayment(item, month){
+  var g = function(id){ return document.getElementById(id); };
+  var amt = Number(g("colp-amt").value), date = g("colp-date").value || colPayDate(month), by = g("colp-by") ? g("colp-by").value : "";
+  if (!amt || amt <= 0){ toast("Enter an amount greater than 0."); return; }
+  if (!by && txCollectors().length){ toast("Choose who collected the payment."); return; }
+  if (!db){ toast("Live sync unavailable — can't save right now."); return; }
+  if (by) txLastCollector(by);
+  var entry = {date:date, kind:"credit", amount:r2(amt), method:g("colp-method").value, collectedBy:by, note:g("colp-note").value.trim(), source:"manual", createdAt:new Date().toISOString()};
+  var rid = item.obj.id;
+  db.doc("resellers/" + rid).collection("ledger").add(entry).then(function(){
+    (STATE.dashLedgers[rid] = STATE.dashLedgers[rid] || []).push(entry);
+    STATE.colPay = ""; toast("Payment added." + (date.slice(0,7) !== month ? " (It is dated " + date + ", so it shows in that month.)" : "")); render();
+  }).catch(function(){ toast("Couldn't save — try again."); });
+}
+function exportColMonthCsv(rows, month){
+  var q = function(v){ v = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g,'""') + '"' : v; };
+  var out = [["Month","Name","Type","Phone","Owed from before","Charged this month","Paid this month","Cash","Whish","Still owes at end of month"].join(",")];
+  rows.forEach(function(x){ var o = x.m; out.push([month, x.it.name, x.it.type, x.it.phone, o.open.toFixed(2), o.charged.toFixed(2), o.paid.toFixed(2), o.cash.toFixed(2), o.wish.toFixed(2), o.close.toFixed(2)].map(q).join(",")); });
+  downloadTextFile(out.join("\n"), "collections-" + slugify(STATE.company) + "-" + month + ".csv");
+}
+function buildColMonthView(wrap){
+  var month = STATE.colMonth || colMonthNow(); STATE.colMonth = month;
+  var items = colItems();
+  var all = items.map(function(it){ return {it:it, m:colMonthOf(it, month)}; }).filter(function(x){
+    return x.it.type === "reseller" || x.m.open || x.m.charged || x.m.paid;
+  });
+  var tot = {open:0, charged:0, paid:0, cash:0, wish:0, close:0, payers:0};
+  all.forEach(function(x){ ["open","charged","paid","cash","wish","close"].forEach(function(k){ tot[k] += x.m[k]; }); if (x.m.paid > 0) tot.payers++; });
+  ["open","charged","paid","cash","wish","close"].forEach(function(k){ tot[k] = r2(tot[k]); });
+
+  wrap.appendChild(el("div",{class:"toolbar", style:"justify-content:center; gap:12px;"},[
+    el("button",{class:"btn ghost small", title:"Previous month", onclick:function(){ STATE.colMonth = colShiftMonth(month, -1); STATE.colPay = ""; render(); }},["← " + monthLabel(colShiftMonth(month, -1))]),
+    el("h2",{style:"margin:0; min-width:190px; text-align:center;"},[monthLabel(month)]),
+    el("button",{class:"btn ghost small", title:"Next month", onclick:function(){ STATE.colMonth = colShiftMonth(month, 1); STATE.colPay = ""; render(); }},[monthLabel(colShiftMonth(month, 1)) + " →"]),
+    month !== colMonthNow() ? el("button",{class:"btn ghost small", onclick:function(){ STATE.colMonth = colMonthNow(); STATE.colPay = ""; render(); }},["This month"]) : null
+  ]));
+  var stat = function(label, v, sub, tone){ return el("div",{class:"stat" + (tone ? " owed" : "")},[el("div",{class:"num"},[money(v)]), el("div",{class:"lbl"},[label]), sub ? el("div",{style:"font-size:12px; color:var(--ink-faint); margin-top:2px;"},[sub]) : null]); };
+  wrap.appendChild(el("div",{class:"summary-row"},[
+    stat("Owed at the start of the month", tot.open),
+    stat("Charged this month", tot.charged, "Recharges / invoices"),
+    stat("Paid this month", tot.paid, "Cash " + money(tot.cash) + " · Whish " + money(tot.wish) + " · " + tot.payers + " paid"),
+    stat("Still owed at the end of the month", tot.close, null, tot.close > 0.005)
+  ]));
+
+  var qy = (STATE.colSearch || "").toLowerCase();
+  var list = all.filter(function(x){
+    if (STATE.colType !== "all" && x.it.type !== STATE.colType) return false;
+    if (STATE.colPaid === "paid" && !(x.m.paid > 0)) return false;
+    if (STATE.colPaid === "notpaid" && (x.m.paid > 0 || x.m.close <= 0.005)) return false;
+    return !qy || (x.it.name + " " + x.it.phone).toLowerCase().indexOf(qy) !== -1;
+  }).sort(function(a,b){ return b.m.close - a.m.close || (a.it.name < b.it.name ? -1 : 1); });
+
+  var typeSel = el("select",{onchange:function(e){ STATE.colType = e.target.value; render(); }});
+  [["all","Resellers & invoices"],["reseller","Resellers only"],["invoice","Invoices only"]].forEach(function(o){ typeSel.appendChild(el("option",{value:o[0], selected:STATE.colType === o[0] ? "selected" : null},[o[1]])); });
+  var paidSel = el("select",{onchange:function(e){ STATE.colPaid = e.target.value; render(); }});
+  [["all","Everyone"],["paid","Paid this month"],["notpaid","Owes and didn't pay this month"]].forEach(function(o){ paidSel.appendChild(el("option",{value:o[0], selected:STATE.colPaid === o[0] ? "selected" : null},[o[1]])); });
+  wrap.appendChild(el("div",{class:"toolbar"},[
+    el("input",{class:"search-input", type:"text", placeholder:"Search name or phone…", value:STATE.colSearch, oninput:function(e){ STATE.colSearch = e.target.value; render(); }}),
+    typeSel, paidSel,
+    el("button",{class:"btn ghost small", onclick:function(){ STATE.dashTick = (STATE.dashTick || 0) + 1; render(); }},["Refresh"]),
+    el("button",{class:"btn ghost small", onclick:function(){ exportColMonthCsv(list, month); }},["Export Excel (CSV)"])
+  ]));
+
+  if (!list.length){
+    wrap.appendChild(el("div",{class:"empty-state"},[el("h3",{},[all.length ? "Nothing in this selection." : "No resellers in this company yet."])]));
+  } else {
+    var t = el("table"), tb = el("tbody");
+    t.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Who"]), el("th",{class:"num"},["From before"]), el("th",{class:"num"},["Charged"]),
+      el("th",{class:"num"},["Paid this month"]), el("th",{class:"num"},["Still owes"]), el("th",{},[""])])]));
+    list.forEach(function(x){
+      var it = x.it, o = x.m, open = STATE.colPay === it.key;
+      var paidParts = []; if (o.cash) paidParts.push("Cash " + money(o.cash)); if (o.wish) paidParts.push("Whish " + money(o.wish)); if (o.other) paidParts.push("Other " + money(o.other));
+      tb.appendChild(el("tr",{style:o.paid > 0 ? "background:var(--good-soft);" : ""},[
+        el("td",{},[el("div",{style:"font-weight:700;"},[it.name]), el("div",{style:"font-size:11.5px; color:var(--ink-faint);"},[(it.type === "reseller" ? "Reseller" : "Invoice") + (it.phone ? " · " + it.phone : "")])]),
+        el("td",{class:"num mono"},[!o.open ? "—" : (o.open < 0 ? "Credit " + money(-o.open) : money(o.open))]),
+        el("td",{class:"num mono"},[o.charged ? money(o.charged) : "—"]),
+        el("td",{class:"num mono", style:o.paid > 0 ? "color:var(--good); font-weight:800;" : ""},[o.paid ? money(o.paid) : "—",
+          paidParts.length ? el("div",{style:"font-size:11px; color:var(--ink-faint); font-weight:600;"},[paidParts.join(" · ") + (o.payments > 1 ? " (" + o.payments + " payments)" : "")]) : null]),
+        el("td",{class:"num mono", style:"font-weight:800;" + (o.close > 0.005 ? " color:var(--bad);" : (o.close < -0.005 ? " color:var(--good);" : ""))},[o.close < -0.005 ? "Credit " + money(-o.close) : money(o.close)]),
+        el("td",{},[el("div",{style:"display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;"},[
+          it.type === "reseller" ? el("button",{class:"btn small", onclick:function(){ STATE.colPay = open ? "" : it.key; render(); }},[open ? "Close" : "+ Payment"]) : null,
+          el("button",{class:"btn ghost small", onclick:function(){
+            if (it.type === "reseller"){ STATE.module = "resellers"; STATE.view = "detail"; STATE.selectedId = it.obj.id; watchLedger(it.obj.id); }
+            else { STATE.module = "invoices"; STATE.selectedInvoiceId = it.obj.id; STATE.invoiceView = "preview"; }
+            render();
+          }},["Open"])
+        ])])
+      ]));
+      if (open){
+        var defBy = txCollectors().indexOf(txLastCollector()) !== -1 ? txLastCollector() : "";
+        tb.appendChild(el("tr",{},[el("td",{colspan:"6", style:"background:var(--surface-2);"},[
+          el("div",{style:"display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end;"},[
+            el("div",{class:"field"},[el("label",{},["Date"]), el("input",{type:"date", id:"colp-date", value:colPayDate(month)})]),
+            el("div",{class:"field"},[el("label",{},["Amount paid *"]), el("input",{type:"number", step:"0.01", min:"0", id:"colp-amt", placeholder:"0.00", value:o.close > 0.005 ? String(o.close) : ""})]),
+            el("div",{class:"field"},[el("label",{},["Cash or Whish"]), el("select",{id:"colp-method"},[el("option",{value:"cash"},["Cash"]), el("option",{value:"wish"},["Whish"])])]),
+            txCollectors().length ? el("div",{class:"field"},[el("label",{},["Collected by *"]), txCollectorSelect("colp-by", defBy)]) : null,
+            el("div",{class:"field", style:"flex:1 1 160px;"},[el("label",{},["Note"]), el("input",{type:"text", id:"colp-note", placeholder:"Optional"})]),
+            el("button",{class:"btn", onclick:function(){ colSavePayment(it, month); }},["Save payment"])
+          ])
+        ])]));
+      }
+    });
+    tb.appendChild(el("tr",{style:"background:var(--surface-2); font-weight:800;"},[
+      el("td",{},["Total (" + list.length + ")"]),
+      el("td",{class:"num mono"},[money(list.reduce(function(a,x){ return a + x.m.open; }, 0))]),
+      el("td",{class:"num mono"},[money(list.reduce(function(a,x){ return a + x.m.charged; }, 0))]),
+      el("td",{class:"num mono", style:"color:var(--good);"},[money(list.reduce(function(a,x){ return a + x.m.paid; }, 0))]),
+      el("td",{class:"num mono"},[money(list.reduce(function(a,x){ return a + x.m.close; }, 0))]),
+      el("td",{},[""])
+    ]));
+    t.appendChild(tb);
+    wrap.appendChild(el("div",{class:"table-wrap"},[t]));
+  }
+
+  // every month at a glance (click one to open it)
+  var first = colMonthNow();
+  items.forEach(function(it){ it.ev.forEach(function(e){ var m = e.date.slice(0,7); if (m && m < first) first = m; }); });
+  var months = [], m = colMonthNow(); if (month > m) m = month;
+  for (var guard = 0; m >= first && guard < 60; guard++){ months.push(m); m = colShiftMonth(m, -1); }
+  var st = el("tbody");
+  months.forEach(function(mm){
+    var s = {charged:0, paid:0, close:0, payers:0};
+    items.forEach(function(it){ if (STATE.colType !== "all" && it.type !== STATE.colType) return; var o = colMonthOf(it, mm); s.charged += o.charged; s.paid += o.paid; s.close += o.close; if (o.paid > 0) s.payers++; });
+    st.appendChild(el("tr",{style:"cursor:pointer;" + (mm === month ? " background:var(--accent-soft); font-weight:800;" : ""), onclick:function(){ STATE.colMonth = mm; STATE.colPay = ""; window.scrollTo(0,0); render(); }},[
+      el("td",{},[monthLabel(mm)]), el("td",{class:"num mono"},[money(r2(s.charged))]), el("td",{class:"num mono", style:"color:var(--good);"},[money(r2(s.paid))]),
+      el("td",{class:"num"},[String(s.payers)]), el("td",{class:"num mono"},[money(r2(s.close))])
+    ]));
+  });
+  wrap.appendChild(el("h2",{style:"margin:26px 0 10px; font-size:16px;"},["Every month"]));
+  wrap.appendChild(el("div",{class:"table-wrap"},[el("table",{},[
+    el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Charged"]), el("th",{class:"num"},["Paid"]), el("th",{class:"num"},["Who paid"]), el("th",{class:"num"},["Still owed at end"])])]), st])]));
+  return wrap;
+}
+
 function buildCollectionsView(){
   var wrap = document.createElement("div");
   loadDashboard();
   if (!STATE.dashLoaded || !STATE.resellersLoaded || !STATE.invoicesLoaded){ wrap.appendChild(el("div",{},["Loading…"])); return wrap; }
+  wrap.appendChild(el("div",{class:"toolbar"},[el("div",{class:"company-switch"},[["months","Month by month"],["owed","Who owes now"]].map(function(v){
+    return el("button",{class:STATE.colView === v[0] ? "active" : "", onclick:function(){ STATE.colView = v[0]; STATE.colPay = ""; render(); }},[v[1]]);
+  }))]));
+  if (STATE.colView === "months") return buildColMonthView(wrap);
   var all = collectionRows();
   var totals = {total:0}; AGE_BUCKETS.forEach(function(b){ totals[b[0]] = 0; });
   all.forEach(function(r){ totals.total += r.amount; Object.keys(r.buckets).forEach(function(k){ totals[k] += r.buckets[k]; }); });
