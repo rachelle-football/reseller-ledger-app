@@ -1315,13 +1315,18 @@ function startData(){
   try{
     var eq = hasFinance() ? orgQuery("expenses") : (STATE.myEmployeeId ? orgQuery("expenses").where("employeeId","==",STATE.myEmployeeId) : null);
     if (eq) unsubExpenses = eq.onSnapshot(function(qs){
-      STATE.expenses = qs.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+      var allExp = qs.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+      // payments of suppliers kept on Jean's page (Energy) are not part of the company's expenses
+      STATE.jeanSupExpenses = allExp.filter(function(x){ return isJeanSupplierId(x.supplierId); });
+      STATE.expenses = allExp.filter(function(x){ return !isJeanSupplierId(x.supplierId); });
       STATE.expensesLoaded = true; render();
     }, function(){ STATE.expensesLoaded = true; render(); });
     else STATE.expensesLoaded = true;
     if (hasFinance()){
       unsubSuppliers = orgQuery("suppliers").onSnapshot(function(qs){
-        STATE.suppliers = qs.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); }); STATE.suppliersLoaded = true; render();
+        var allSup = qs.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
+        STATE.jeanSuppliers = allSup.filter(function(x){ return isJeanSupplierId(x.id); });
+        STATE.suppliers = allSup.filter(function(x){ return !isJeanSupplierId(x.id); }); STATE.suppliersLoaded = true; render();
       }, function(){ STATE.suppliersLoaded = true; render(); });
       unsubRecurring = orgQuery("recurringExpenses").onSnapshot(function(qs){
         STATE.recurring = qs.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); }); STATE.recurringLoaded = true;
@@ -7986,12 +7991,16 @@ function exportExpensesCsv(list){
    Expenses and the reports. Remaining = what you owed before + all monthly bills − all payments, carried from
    month to month. A month's bill can be changed if the invoice was different. */
 function supAccount(sp){ return sp && sp.account && sp.account.on ? sp.account : null; }
+// suppliers moved to Jean's page (16 Dec 2026: Energy, the internet provider). They and their payments no longer show in
+// Libancom (Suppliers, Expenses, Reports, Dashboard); they are only on Jean's page, tab "Energy". Nothing was deleted.
+var JEAN_SUPPLIER_IDS = ["rWvr8T3q7X0iylqWS75G"];
+function isJeanSupplierId(id){ return !!id && JEAN_SUPPLIER_IDS.indexOf(id) !== -1; }
 function supMonthAdd(m, n){ var d = new Date(Number(m.slice(0,4)), Number(m.slice(5,7)) - 1 + n, 1); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0"); }
 function supBill(acc, m){ var o = acc.overrides && acc.overrides[m]; return o && o.amount !== undefined && o.amount !== null ? Number(o.amount) || 0 : Number(acc.amount) || 0; }
 function supPayments(sp){
   var acc = supAccount(sp); if (!acc) return [];
   var cur = acc.currency || "USD";
-  return STATE.expenses.filter(function(x){ return x.supplierId === sp.id && x.status === "paid" && x.approval !== "rejected" && x.approval !== "pending"
+  return (isJeanSupplierId(sp.id) ? (STATE.jeanSupExpenses || []) : STATE.expenses).filter(function(x){ return x.supplierId === sp.id && x.status === "paid" && x.approval !== "rejected" && x.approval !== "pending"
       && (x.currency || "USD") === cur && (x.paidDate || x.date || "") >= acc.start + "-01"; })
     .sort(function(a,b){ return (a.paidDate || a.date || "").localeCompare(b.paidDate || b.date || ""); });
 }
@@ -8011,11 +8020,11 @@ function supStatement(sp){
   return {acc:acc, cur:acc.currency || "USD", months:months, balance:bal, totalBills:totalBills, totalPaid:totalPaid};
 }
 
-function buildSupplierAccountView(sp){
+function buildSupplierAccountView(sp, inJean){
   var wrap = document.createElement("div"), acc = supAccount(sp), st = supStatement(sp);
   var cur = acc ? (acc.currency || "USD") : "USD";
   wrap.appendChild(el("div",{class:"toolbar", style:"flex-wrap:wrap; gap:8px;"},[
-    el("button",{class:"btn ghost small", onclick:function(){ STATE.supAccountId = null; STATE.supSetup = false; STATE.supPayOpen = false; render(); }},["← All suppliers"]),
+    inJean ? null : el("button",{class:"btn ghost small", onclick:function(){ STATE.supAccountId = null; STATE.supSetup = false; STATE.supPayOpen = false; render(); }},["← All suppliers"]),
     el("div",{style:"flex:1;"}),
     acc ? el("button",{class:"btn ghost small", onclick:function(){ STATE.supSetup = !STATE.supSetup; render(); }},["Monthly bill settings"]) : null,
     acc && st.months.length ? el("button",{class:"btn ghost small", onclick:function(){ supExport(sp, st); }},["Export Excel"]) : null,
@@ -8024,7 +8033,8 @@ function buildSupplierAccountView(sp){
   wrap.appendChild(el("div",{class:"panel", style:"margin-bottom:16px;"},[
     el("h2",{},[sp.name + " — account"]),
     el("div",{style:"color:var(--ink-soft); font-size:13.5px; line-height:1.5;"},[
-      "Set the monthly bill once: every month is added by itself. Add each payment you make during the month. Whatever is not paid stays on the account and is carried to the next month. Payments are also saved in Expenses."])
+      "Set the monthly bill once: every month is added by itself. Add each payment you make during the month. Whatever is not paid stays on the account and is carried to the next month. " +
+      (inJean ? "This account is only on Jean's page — it is not counted in Libancom's expenses or reports." : "Payments are also saved in Expenses.")])
   ]));
 
   if (!acc || STATE.supSetup) wrap.appendChild(buildSupplierAccountSetup(sp, acc));
@@ -8130,7 +8140,7 @@ function supPayRow(sp, p, cur, inMonth){
     el("button",{class:"icon-btn", title:"Edit", onclick:function(ev){ ev.stopPropagation(); STATE.supEditPay = p.id + (inMonth ? "@m" : "@a"); render(); }},["✎"]),
     el("button",{class:"icon-btn", title:"Delete", onclick:function(ev){
       ev.stopPropagation();
-      confirmDanger("This payment of " + moneyC(p.amount, cur) + " to " + sp.name + " (" + (p.paidDate || p.date) + ") will be deleted, also from Expenses.", function(){
+      confirmDanger("This payment of " + moneyC(p.amount, cur) + " to " + sp.name + " (" + (p.paidDate || p.date) + ") will be deleted" + (isJeanSupplierId(sp.id) ? "." : ", also from Expenses."), function(){
         db.doc("expenses/" + p.id).delete().catch(function(){ toast("Couldn't delete — try again."); });
       });
     }},["✕"])]);
@@ -10320,9 +10330,16 @@ function buildJeanDashboard(month, st, who){
   var lateH = HM.filter(function(x){ return x.late; }).length, bLate = bOpen.filter(function(x){ return x.late; }).length, lLate = lOpen.filter(function(x){ return x.late; }).length;
   var block = function(big, small, red, onclick){ return el("div",{style:"cursor:pointer; padding:8px 0; border-bottom:1px solid var(--line);", onclick:onclick},[
     el("div",{style:"font-size:20px; font-weight:800;" + (red ? " color:var(--bad);" : "")},[big]), el("div",{style:"font-size:13px; color:var(--ink-soft);"},[small])]); };
-  var right = el("div",{class:"panel"},[el("h2",{},["Loans & house"]),
+  var eSups = hasFinance() ? (STATE.jeanSuppliers || []) : [];
+  var energyBlocks = eSups.map(function(sp){
+    var est = supStatement(sp); if (!est) return null;
+    var ecur = est.cur, nowM = est.months.filter(function(x){ return x.m === localToday().slice(0,7); })[0];
+    return block(moneyC(Math.max(est.balance, 0), ecur), sp.name + ": still owed · paid this month " + moneyC(nowM ? nowM.paid : 0, ecur), est.balance > 0.005, go("energy"));
+  });
+  var right = el("div",{class:"panel"},[el("h2",{},[energyBlocks.length ? "Loans, Energy & house" : "Loans & house"]),
     block(money(iOwe), bOpen.length ? who + " owes " + bOpen.length + " person(s)" + (bLate ? " · " + bLate + " late" : "") : who + " owes nobody.", iOwe > 0, go("loans")),
     block(money(owedMe), lOpen.length ? lOpen.length + " person(s) owe " + who + (lLate ? " · " + lLate + " late" : "") : "Nobody owes " + who + " money.", false, go("loans")),
+  ].concat(energyBlocks).concat([
     el("div",{style:"cursor:pointer; padding:8px 0;", onclick:go("house")}, H.info ? [
       el("div",{style:"font-size:20px; font-weight:800;"},[money(H.paid) + " / " + money(H.price)]),
       el("div",{style:"font-size:13px; color:var(--ink-soft);"},["House: paid so far / price · " + money(H.left) + " left"]),
@@ -10330,7 +10347,7 @@ function buildJeanDashboard(month, st, who){
         !thisM ? "No installment this month." : thisM.done ? "This month's installment is paid ✓" : "This month's installment (" + money(Number(H.info.monthly) || 0) + ") is not paid yet"]),
       lateH ? el("div",{style:"font-size:13px; color:var(--bad); font-weight:700;"},[lateH + " installment(s) late"]) : null
     ] : [el("div",{style:"font-size:13px; color:var(--ink-soft);"},["No house added yet — open House to add it."])])
-  ]);
+  ]));
   w.appendChild(el("div",{style:"display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px;"},[left, right]));
 
   // the last six months side by side
@@ -10614,7 +10631,9 @@ function buildJeanView(){
   if (STATE.receiptView) wrap.appendChild(buildReceiptOverlay());
   if (isPersonUser()) wrap.appendChild(el("h2",{style:"margin:0 0 12px;"},["Hello " + who]));
   var tabs = el("div",{class:"company-switch", style:"margin-bottom:14px;"});
-  [["dash","Dashboard"],["out","Expenses"],["in","Income"],["loans","Loans"],["house","House"]].forEach(function(x){
+  var jeanSups = hasFinance() ? (STATE.jeanSuppliers || []) : [];
+  if (tab === "energy" && !jeanSups.length) tab = STATE.jeanTab = "dash";
+  [["dash","Dashboard"],["out","Expenses"],["in","Income"],["loans","Loans"]].concat(jeanSups.length ? [["energy","Energy"]] : []).concat([["house","House"]]).forEach(function(x){
     tabs.appendChild(el("button",{class:tab === x[0] ? "active" : "", onclick:function(){ if (STATE.jeanTab !== x[0]){ jeanCloseForms(); STATE.jeanTab = x[0]; } render(); }},[x[1]]));
   });
   wrap.appendChild(tabs);
@@ -10635,6 +10654,7 @@ function buildJeanView(){
   else if (tab === "in") wrap.appendChild(buildJeanMoneyTab(month, st, who, true));
   else if (tab === "loans") wrap.appendChild(buildJeanLoans(who));
   else if (tab === "house") wrap.appendChild(buildJeanHouse(who));
+  else if (tab === "energy") jeanSups.forEach(function(sp){ wrap.appendChild(buildSupplierAccountView(sp, true)); });
   else {
     wrap.appendChild(buildJeanDashboard(month, st, who));
     if (isPersonUser()) wrap.appendChild(buildJeanWork(who));
