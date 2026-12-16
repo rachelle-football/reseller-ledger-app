@@ -10336,13 +10336,20 @@ function buildJeanDashboard(month, st, who){
   // the last six months side by side
   var hp = el("div",{class:"panel"});
   hp.appendChild(el("h2",{},["Last 6 months"]));
+  hp.appendChild(el("div",{style:"font-size:12.5px; color:var(--ink-faint); margin:-8px 0 10px;"},["Click an amount to see its details."]));
   var ht = el("table",{class:"bw-table", style:"min-width:0;"}), hb = el("tbody");
   ht.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Income"]), el("th",{class:"num"},["Expenses"]), el("th",{class:"num"},["Profit"]), el("th",{class:"num"},["House"])])]));
   for (var i = 5; i >= 0; i--){
     var mm = supMonthAdd(month, -i), k2 = jeanStatement(mm).kinds, p2 = jRound((k2.move_in || 0) - (k2.move_out || 0));
-    hb.appendChild(el("tr",{style:"cursor:pointer;" + (mm === month ? " font-weight:800;" : ""), onclick:(function(x){ return function(){ STATE.jeanMonth = x; render(); }; })(mm)},[
-      el("td",{},[sheetMonthLabel(mm)]), el("td",{class:"num mono"},[money(k2.move_in || 0)]), el("td",{class:"num mono"},[money(k2.move_out || 0)]),
-      el("td",{class:"num mono", style:p2 < 0 ? "color:var(--bad);" : ""},[money(p2)]), el("td",{class:"num mono"},[money(k2.house || 0)])]));
+    // click a number to see its lines (Income / Expenses / House of that month); click the month to open it here
+    var open = function(x, tab){ return function(ev){ if (ev) ev.stopPropagation(); STATE.jeanMonth = x; if (tab && STATE.jeanTab !== tab){ jeanCloseForms(); STATE.jeanTab = tab; } render(); window.scrollTo(0,0); }; };
+    var link = "cursor:pointer; text-decoration:underline; text-underline-offset:3px;";
+    hb.appendChild(el("tr",{style:"cursor:pointer;" + (mm === month ? " font-weight:800;" : ""), onclick:open(mm, null)},[
+      el("td",{},[sheetMonthLabel(mm)]),
+      el("td",{class:"num mono", style:link, title:"See the income lines", onclick:open(mm, "in")},[money(k2.move_in || 0)]),
+      el("td",{class:"num mono", style:link, title:"See the expense lines", onclick:open(mm, "out")},[money(k2.move_out || 0)]),
+      el("td",{class:"num mono", style:p2 < 0 ? "color:var(--bad);" : ""},[money(p2)]),
+      el("td",{class:"num mono", style:link, title:"See the house payments", onclick:open(mm, "house")},[money(k2.house || 0)])]));
   }
   ht.appendChild(hb); hp.appendChild(el("div",{class:"table-wrap"},[ht])); w.appendChild(hp);
   return w;
