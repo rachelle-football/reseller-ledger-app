@@ -10143,9 +10143,9 @@ function jeanHouseMonths(H){
 
 function jeanExport(month, st){
   if (!window.XLSX){ toast("Excel tools are still loading — try again in a moment."); return; }
-  var who = jeanName(), K = st.kinds, label = function(m){ var k = jKind(m); return k === "loan" ? "Lent" : k === "loanBack" ? "Lent — paid back" : k === "borrow" ? "Borrowed" : k === "borrowBack" ? "Borrowed — paid back" : k === "house" ? "House" : (m.dir === "in" ? "Income" : "Expense"); };
+  var who = jeanName(), K = st.kinds, label = function(m){ var k = jKind(m); return k === "loan" ? "Lent" : k === "loanBack" ? "Lent — paid back" : k === "borrow" ? "Borrowed" : k === "borrowBack" ? "Borrowed — paid back" : k === "house" ? "House" : (m.dir === "in" ? "Received by " + who : "Expense"); };
   var aoa = [[who + " — " + sheetMonthLabel(month)], [],
-    ["Income", K.move_in || 0], ["Expenses", K.move_out || 0], ["House paid", K.house || 0]];
+    ["Received by " + who, K.move_in || 0], ["Expenses", K.move_out || 0], ["House paid", K.house || 0]];
   aoa.push([], ["Received"], ["Date", "Type", "From", "Cash", "Whish", "Note"]);
   st.ins.forEach(function(m){ aoa.push([m.date, label(m), m.party || "", m.method === "wish" ? "" : Number(m.amount) || 0, m.method === "wish" ? Number(m.amount) || 0 : "", m.note || ""]); });
   aoa.push([], ["Paid"], ["Date", "Type", "To / for", "Cash", "Whish", "Note"]);
@@ -10373,19 +10373,16 @@ function buildJeanDashboard(month, st, who){
   var iOwe = jeanOwedSum(bOpen), owedMe = jeanOwedSum(lOpen);
   var go = function(tab){ return function(){ STATE.jeanTab = tab; render(); }; };
   w.appendChild(el("div",{class:"summary-row"},[
-    jeanStat("Income", null, false, money(inc)), jeanStat("Expenses", null, false, money(exp)),
-    jeanStat(who + " owes", null, iOwe > 0, money(iOwe)),
-    jeanStat("Owed to " + who, null, false, money(owedMe))
+    jeanStat("Received by " + who, null, false, money(inc)), jeanStat("Expenses", null, false, money(exp)),
+    jeanStat("House this month", null, false, money(jRound((STATE.jeanMoves || []).filter(function(m){ return jKind(m) === "house" && jeanHousePayMonth(m) === localToday().slice(0,7); })
+      .reduce(function(s2,m){ return s2 + (Number(m.amount) || 0); }, 0))))
   ]));
   var row = function(label, v, onclick, bold){
     return el("tr",{style:(onclick ? "cursor:pointer;" : "") + (bold ? " font-weight:800;" : ""), onclick:onclick || null},[el("td",{},[label]), el("td",{class:"num mono", style:"font-weight:700;"},[money(v || 0)])]);
   };
   var head = function(t){ return el("tr",{},[el("td",{colspan:"2", style:"font-weight:800; background:var(--paper);"},[t])]); };
   var mt = el("table",{class:"bw-table", style:"min-width:0;"}), mb = el("tbody");
-  mb.appendChild(row("Income", inc, go("in"))); mb.appendChild(row("Expenses", exp, go("out")));
-  mb.appendChild(head("Loans & house"));
-  mb.appendChild(row("Borrowed", K.borrow, go("loans"))); mb.appendChild(row("Paid back (borrowed)", K.borrowBack, go("loans")));
-  mb.appendChild(row("Lent", K.loan, go("loans"))); mb.appendChild(row("Paid back to " + who, K.loanBack, go("loans")));
+  mb.appendChild(row("Received by " + who, inc, go("in"))); mb.appendChild(row("Expenses", exp, go("out")));
   mb.appendChild(row("House", K.house, go("house")));
   mt.appendChild(mb);
   var left = el("div",{class:"panel"},[el("h2",{},["This month"]), el("div",{class:"table-wrap"},[mt])]);
@@ -10401,9 +10398,7 @@ function buildJeanDashboard(month, st, who){
     if (supNoBill(est.acc)) return block(moneyC(nowM ? nowM.paid : 0, ecur), sp.name + ": paid this month · " + moneyC(est.totalPaid, ecur) + " in total", false, go("sup-" + sp.id));
     return block(moneyC(Math.max(est.balance, 0), ecur), sp.name + ": still owed · paid this month " + moneyC(nowM ? nowM.paid : 0, ecur), est.balance > 0.005, go("sup-" + sp.id));
   });
-  var right = el("div",{class:"panel"},[el("h2",{},[energyBlocks.length ? "Loans, " + eSups.map(function(x){ return x.name; }).join(", ") + " & house" : "Loans & house"]),
-    block(money(iOwe), bOpen.length ? who + " owes " + bOpen.length + " person(s)" + (bLate ? " · " + bLate + " late" : "") : who + " owes nobody.", iOwe > 0, go("loans")),
-    block(money(owedMe), lOpen.length ? lOpen.length + " person(s) owe " + who + (lLate ? " · " + lLate + " late" : "") : "Nobody owes " + who + " money.", false, go("loans")),
+  var right = el("div",{class:"panel"},[el("h2",{},[energyBlocks.length ? eSups.map(function(x){ return x.name; }).join(", ") + " & house" : "House"])
   ].concat(energyBlocks).concat([
     (function(){
       var hPaidNow = jRound(H.pays.filter(function(p){ return jeanHousePayMonth(p) === now; }).reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0));
@@ -10420,7 +10415,7 @@ function buildJeanDashboard(month, st, who){
   hp.appendChild(el("h2",{},["Last 6 months"]));
   hp.appendChild(el("div",{style:"font-size:12.5px; color:var(--ink-faint); margin:-8px 0 10px;"},["Click an amount to see its details."]));
   var ht = el("table",{class:"bw-table", style:"min-width:0;"}), hb = el("tbody");
-  ht.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Income"]), el("th",{class:"num"},["Expenses"]), el("th",{class:"num"},["House"])])]));
+  ht.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Received by " + who]), el("th",{class:"num"},["Expenses"]), el("th",{class:"num"},["House"])])]));
   for (var i = 5; i >= 0; i--){
     var mm = supMonthAdd(month, -i), k2 = jeanStatement(mm).kinds;
     // click a number to see its lines (Income / Expenses / House of that month); click the month to open it here
@@ -10428,7 +10423,7 @@ function buildJeanDashboard(month, st, who){
     var link = "cursor:pointer; text-decoration:underline; text-underline-offset:3px;";
     hb.appendChild(el("tr",{style:"cursor:pointer;" + (mm === month ? " font-weight:800;" : ""), onclick:open(mm, null)},[
       el("td",{},[sheetMonthLabel(mm)]),
-      el("td",{class:"num mono", style:link, title:"See the income lines", onclick:open(mm, "in")},[money(k2.move_in || 0)]),
+      el("td",{class:"num mono", style:link, title:"See what " + who + " received", onclick:open(mm, "in")},[money(k2.move_in || 0)]),
       el("td",{class:"num mono", style:link, title:"See the expense lines", onclick:open(mm, "out")},[money(k2.move_out || 0)]),
       el("td",{class:"num mono", style:link, title:"See the house payments", onclick:open(mm, "house")},[money(k2.house || 0)])]));
   }
@@ -10440,7 +10435,7 @@ function buildJeanMoneyTab(month, st, who, isIn){
   var w = document.createElement("div");
   var list = (isIn ? st.ins : st.outs).filter(function(m){ return jKind(m) === "move"; });
   var p = el("div",{class:"panel"});
-  p.appendChild(el("h2",{},[isIn ? "Income — money " + who + " received" : "Expenses — money " + who + " paid"]));
+  p.appendChild(el("h2",{},[isIn ? "Received by " + who : "Expenses — money " + who + " paid"]));
   p.appendChild(list.length ? jeanTable(list, isIn) : el("div",{style:"color:var(--ink-faint);"},[isIn ? "Nothing received this month." : "Nothing paid this month."]));
 
   w.appendChild(p);
@@ -10697,17 +10692,18 @@ function buildJeanView(){
   var tabs = el("div",{class:"company-switch", style:"margin-bottom:14px;"});
   var jeanSups = hasFinance() ? (STATE.jeanSuppliers || []) : [];
   jeanSeedAccounts();
+  if (tab === "loans") tab = STATE.jeanTab = "dash";   // Loans was taken off this page (16 Dec 2026); the loan lines are kept, just not shown
   if (tab === "energy") tab = STATE.jeanTab = jeanSups.length ? "sup-" + jeanSups[0].id : "dash";
   var tabSup = tab.indexOf("sup-") === 0 ? jeanSups.filter(function(x){ return "sup-" + x.id === tab; })[0] : null;
   if (tab.indexOf("sup-") === 0 && !tabSup && STATE.suppliersLoaded) tab = STATE.jeanTab = "dash";
-  [["dash","Dashboard"],["out","Expenses"],["in","Income"],["loans","Loans"]].concat(jeanSups.map(function(x){ return ["sup-" + x.id, x.name || "Account"]; })).concat([["house","House"]]).forEach(function(x){
+  [["dash","Dashboard"],["out","Expenses"],["in","Received by " + (who || "Jean")]].concat(jeanSups.map(function(x){ return ["sup-" + x.id, x.name || "Account"]; })).concat([["house","House"]]).forEach(function(x){
     tabs.appendChild(el("button",{class:tab === x[0] ? "active" : "", onclick:function(){ if (STATE.jeanTab !== x[0]){ jeanCloseForms(); STATE.jeanTab = x[0]; } render(); }},[x[1]]));
   });
   wrap.appendChild(tabs);
   var monthly = tab === "dash" || tab === "out" || tab === "in";
   var bar = [monthly ? jeanMonthBar(month) : null, el("div",{style:"flex:1;"})];
   if (monthly) bar.push(el("button",{class:"btn ghost small", onclick:function(){ jeanExport(month, st); }},["Export Excel"]));
-  if (tab === "dash" || tab === "in") bar.push(el("button",{class:tab === "in" ? "btn" : "btn secondary", onclick:function(){ jeanCloseForms(); STATE.jeanForm = {type:"in"}; render(); }},["+ Income"]));
+  if (tab === "dash" || tab === "in") bar.push(el("button",{class:tab === "in" ? "btn" : "btn secondary", onclick:function(){ jeanCloseForms(); STATE.jeanForm = {type:"in"}; render(); }},["+ Received"]));
   if (tab === "dash" || tab === "out") bar.push(el("button",{class:"btn", onclick:function(){ jeanCloseForms(); STATE.jeanForm = {type:"out"}; render(); }},["+ Expense"]));
   if (tab === "loans"){
     bar.push(el("button",{class:"btn secondary", onclick:function(){ jeanCloseForms(); STATE.jeanForm = {type:"borrow"}; render(); }},["+ Borrowed money"]));
