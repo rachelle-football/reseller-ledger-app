@@ -10409,8 +10409,7 @@ function buildJeanDashboard(month, st, who){
     if (supNoBill(est.acc)) return block(sp.name, moneyC(nowM ? nowM.paid : 0, ecur), "Paid in total: " + moneyC(est.totalPaid, ecur), go("sup-" + sp.id));
     return block(sp.name, moneyC(nowM ? nowM.paid : 0, ecur), "Still owed: " + moneyC(Math.max(est.balance, 0), ecur), go("sup-" + sp.id));
   });
-  var right = el("div",{class:"panel"},[el("h2",{},[energyBlocks.length ? eSups.map(function(x){ return x.name; }).join(", ") + " & house" : "House"])
-  ].concat(energyBlocks).concat([
+  var right = el("div",{class:"panel"},[].concat(energyBlocks).concat([
     (function(){
       var hPaidNow = jRound(H.pays.filter(function(p){ return jeanHousePayMonth(p) === now; }).reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0));
       return block("House", money(hPaidNow), "Paid in total: " + money(H.paid) + (H.info && H.price ? " · Left to pay: " + money(H.left) : ""), go("house"), true);
