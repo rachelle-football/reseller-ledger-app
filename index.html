@@ -8018,6 +8018,12 @@ function jeanSeedAccounts(){
       db.doc("suppliers/jean-pros").update({account:Object.assign({}, pa, {on:true, amount:3000, currency:pa.currency || "USD", start:"2026-12", opening:15000, overrides:pa.overrides || {}}), updatedAt:new Date().toISOString()})
         .catch(function(){ STATE.jeanSeeded = false; });
     }
+    // 16 Dec 2026, 14:51 (owner): after the $6,000 paid in December he still owes $15,000 → before December it was $18,000
+    // ($18,000 + $3,000 December bill − $6,000 paid = $15,000). Runs once — only while it is still the first value (15,000).
+    else if (pa.start === "2026-12" && Number(pa.opening) === 15000){
+      db.doc("suppliers/jean-pros").update({account:Object.assign({}, pa, {opening:18000}), updatedAt:new Date().toISOString()})
+        .catch(function(){ STATE.jeanSeeded = false; });
+    }
     return;
   }
   var now = new Date().toISOString();
