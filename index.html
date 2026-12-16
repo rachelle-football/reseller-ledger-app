@@ -10390,8 +10390,8 @@ function buildJeanDashboard(month, st, who){
   mt.appendChild(mb);
   var left = el("div",{class:"panel"},[el("h2",{},["This month"]), el("div",{class:"table-wrap"},[mt])]);
 
-  var H = jeanHouse(), HM = jeanHouseMonths(H), now = localToday().slice(0,7), thisM = HM.filter(function(x){ return x.month === now; })[0];
-  var lateH = HM.filter(function(x){ return x.late; }).length, bLate = bOpen.filter(function(x){ return x.late; }).length, lLate = lOpen.filter(function(x){ return x.late; }).length;
+  var H = jeanHouse(), now = localToday().slice(0,7);
+  var bLate = bOpen.filter(function(x){ return x.late; }).length, lLate = lOpen.filter(function(x){ return x.late; }).length;
   var block = function(big, small, red, onclick){ return el("div",{style:"cursor:pointer; padding:8px 0; border-bottom:1px solid var(--line);", onclick:onclick},[
     el("div",{style:"font-size:20px; font-weight:800;" + (red ? " color:var(--bad);" : "")},[big]), el("div",{style:"font-size:13px; color:var(--ink-soft);"},[small])]); };
   var eSups = hasFinance() ? (STATE.jeanSuppliers || []) : [];
@@ -10405,13 +10405,13 @@ function buildJeanDashboard(month, st, who){
     block(money(iOwe), bOpen.length ? who + " owes " + bOpen.length + " person(s)" + (bLate ? " · " + bLate + " late" : "") : who + " owes nobody.", iOwe > 0, go("loans")),
     block(money(owedMe), lOpen.length ? lOpen.length + " person(s) owe " + who + (lLate ? " · " + lLate + " late" : "") : "Nobody owes " + who + " money.", false, go("loans")),
   ].concat(energyBlocks).concat([
-    el("div",{style:"cursor:pointer; padding:8px 0;", onclick:go("house")}, H.info ? [
-      el("div",{style:"font-size:20px; font-weight:800;"},[money(H.paid) + " / " + money(H.price)]),
-      el("div",{style:"font-size:13px; color:var(--ink-soft);"},["House: paid so far / price · " + money(H.left) + " left"]),
-      el("div",{style:"font-size:13px; margin-top:4px;" + (thisM && !thisM.done ? " color:var(--bad); font-weight:700;" : "")},[
-        !thisM ? "No installment this month." : thisM.done ? "This month's installment is paid ✓" : "This month's installment (" + money(Number(H.info.monthly) || 0) + ") is not paid yet"]),
-      lateH ? el("div",{style:"font-size:13px; color:var(--bad); font-weight:700;"},[lateH + " installment(s) late"]) : null
-    ] : [el("div",{style:"font-size:13px; color:var(--ink-soft);"},["No house added yet — open House to add it."])])
+    (function(){
+      var hPaidNow = jRound(H.pays.filter(function(p){ return jeanHousePayMonth(p) === now; }).reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0));
+      return el("div",{style:"cursor:pointer; padding:8px 0;", onclick:go("house")},[
+        el("div",{style:"font-size:20px; font-weight:800;"},[money(hPaidNow)]),
+        el("div",{style:"font-size:13px; color:var(--ink-soft);"},["House: paid this month · " + money(H.paid) + " in total" + (H.info && H.price ? " · " + money(H.left) + " left" : "")])
+      ]);
+    })()
   ]));
   w.appendChild(el("div",{style:"display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px;"},[left, right]));
 
@@ -10514,22 +10514,18 @@ function buildJeanLoans(who){
 function buildJeanHouseForm(H){
   var F = STATE.jeanHouseEdit, who = jeanName();
   var p = el("div",{class:"panel", style:"margin-bottom:16px;"});
-  p.appendChild(el("h2",{},[H.info ? "Edit the house" : "Add the house"]));
+  p.appendChild(el("h2",{},[H.info ? "House details" : "House details (all optional)"]));
   var f = function(label, key, type, ph){ return el("div",{class:"field"},[el("label",{},[label]), el("input",{type:type || "text", dir:type ? null : "auto", step:type === "number" ? "0.01" : null, min:type === "number" ? "0" : null,
     placeholder:ph || "", value:F[key] !== undefined && F[key] !== null ? F[key] : "", oninput:function(e){ F[key] = e.target.value; }, onchange:function(e){ F[key] = e.target.value; }})]); };
   p.appendChild(el("div",{class:"form-grid"},[
-    f("What house *", "title", "", "e.g. Apartment in Jbeil"), f("Price (USD) *", "price", "number"), f("Down payment (USD)", "downPayment", "number"),
-    f("Monthly installment (USD) *", "monthly", "number"), f("First installment month *", "startMonth", "month"), f("Number of installments", "months", "number", "Optional"),
+    f("What house", "title", "", "e.g. Apartment in Jbeil"), f("Price (USD)", "price", "number", "Optional"), f("Down payment (USD)", "downPayment", "number", "Optional"),
+    f("Monthly installment (USD)", "monthly", "number", "Optional"), f("First installment month", "startMonth", "month"), f("Number of installments", "months", "number", "Optional"),
     f("Day of the month it is due", "dueDay", "number", "Optional, e.g. 5"), f("Note", "note", "", "Optional")
   ]));
   p.appendChild(el("div",{class:"form-actions"},[
     el("button",{class:"btn ghost", onclick:function(){ STATE.jeanHouseEdit = null; render(); }},["Cancel"]),
     el("button",{class:"btn", onclick:function(){
-      var title = (F.title || "").trim(), price = jRound(F.price), monthly = jRound(F.monthly);
-      if (!title){ toast("Write what house it is."); return; }
-      if (!(price > 0)){ toast("Enter the price of the house."); return; }
-      if (!(monthly > 0)){ toast("Enter the monthly installment."); return; }
-      if (!/^\d{4}-\d{2}$/.test(F.startMonth || "")){ toast("Choose the month of the first installment."); return; }
+      var title = (F.title || "").trim() || "House", price = jRound(F.price), monthly = jRound(F.monthly);
       if (!db){ toast("Live sync unavailable — can't save right now."); return; }
       var data = {orgId:ORG, person:who, kind:"houseInfo", dir:"info", title:title, price:price, downPayment:jRound(F.downPayment), monthly:monthly, startMonth:F.startMonth,
         months:Math.max(0, Math.round(Number(F.months) || 0)), dueDay:Math.min(31, Math.max(0, Math.round(Number(F.dueDay) || 0))), note:(F.note || "").trim(),
@@ -10543,8 +10539,9 @@ function buildJeanHouseForm(H){
 function buildJeanHousePay(H){
   var F = STATE.jeanHousePay, today = localToday();
   var p = el("div",{class:"panel", style:"margin-bottom:16px;"});
-  p.appendChild(el("h2",{},[F.payType === "down" ? "Down payment" : "Installment — " + sheetMonthLabel(F.month)]));
+  p.appendChild(el("h2",{},[F.payType === "down" ? "Down payment" : "House payment — " + sheetMonthLabel(F.month)]));
   p.appendChild(el("div",{class:"form-grid"},[
+    F.payType === "down" ? null : el("div",{class:"field"},[el("label",{},["For the month of"]), el("input",{type:"month", value:F.month, onchange:function(e){ if (/^\d{4}-\d{2}$/.test(e.target.value)){ F.month = e.target.value; render(); } }})]),
     el("div",{class:"field"},[el("label",{},["Amount (USD) *"]), el("input",{type:"number", step:"0.01", min:"0", value:F.amount, oninput:function(e){ F.amount = e.target.value; }})]),
     el("div",{class:"field"},[el("label",{},["Cash or Whish"]), jeanMethodSelect(F)]),
     el("div",{class:"field"},[el("label",{},["Date paid"]), el("input",{type:"date", value:F.date || today, onchange:function(e){ F.date = e.target.value; }})]),
@@ -10563,66 +10560,69 @@ function buildJeanHousePay(H){
   ]));
   return p;
 }
+function jeanHousePayMonth(p){ return p.payType === "down" ? "" : (p.month || (p.date || "").slice(0,7)); }
+// House: simply what is paid each month for the house (installments), with the receipt; the house details are optional
 function buildJeanHouse(who){
-  var w = document.createElement("div"), H = jeanHouse(), I = H.info, today = localToday();
+  var w = document.createElement("div"), H = jeanHouse(), I = H.info, today = localToday(), now = today.slice(0,7);
   if (STATE.jeanHouseEdit) w.appendChild(buildJeanHouseForm(H));
-  if (!I){
-    if (!STATE.jeanHouseEdit) w.appendChild(el("div",{class:"empty-state"},[el("h3",{},["No house added yet."]),
-      el("div",{},["Add the house " + who + " bought: price, down payment and the monthly installment."]),
-      el("button",{class:"btn", style:"margin-top:10px;", onclick:function(){ jeanCloseForms(); STATE.jeanHouseEdit = {}; render(); }},["+ Add the house"])]));
-    return w;
-  }
   if (STATE.jeanHousePay) w.appendChild(buildJeanHousePay(H));
-  var downs = H.pays.filter(function(p){ return p.payType === "down"; }), downPaid = jRound(downs.reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0));
-  var HM = jeanHouseMonths(H), instPaid = jRound(H.paid - downPaid);
-  w.appendChild(el("div",{class:"summary-row"},[
-    jeanStat("Price", null, false, money(H.price)), jeanStat("Paid so far", null, false, money(H.paid)),
-    jeanStat("Left to pay", null, H.left > 0, money(H.left)), jeanStat("Monthly installment", null, false, money(Number(I.monthly) || 0))
-  ]));
+  var inst = H.pays.filter(function(p){ return p.payType !== "down"; }), downs = H.pays.filter(function(p){ return p.payType === "down"; });
+  var sum = function(list){ return jRound(list.reduce(function(s,p){ return s + (Number(p.amount) || 0); }, 0)); };
+  var thisMonth = sum(inst.filter(function(p){ return jeanHousePayMonth(p) === now; }));
+  var stats = [jeanStat("Paid this month", null, false, money(thisMonth)), jeanStat("Paid in total", null, false, money(H.paid))];
+  if (I && H.price) stats.push(jeanStat("Price", null, false, money(H.price)), jeanStat("Left to pay", null, H.left > 0, money(H.left)));
+  w.appendChild(el("div",{class:"summary-row"}, stats));
+
   var ip = el("div",{class:"panel"});
-  ip.appendChild(el("div",{style:"display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap;"},[
-    el("div",{},[el("h2",{style:"margin:0 0 6px;"},[el("bdi",{},[I.title || "House"])]),
-      el("div",{style:"font-size:13px; color:var(--ink-soft);"},["Installments from " + sheetMonthLabel(I.startMonth) + (I.months ? " · " + I.months + " months" : "") + (I.dueDay ? " · due on day " + I.dueDay : "")]),
-      I.note ? el("div",{style:"font-size:13px; color:var(--ink-soft);"},[el("bdi",{},[I.note])]) : null]),
-    el("button",{class:"btn ghost small", onclick:function(){ jeanCloseForms(); STATE.jeanHouseEdit = Object.assign({}, I); render(); window.scrollTo(0,0); }},["Edit"])
+  ip.appendChild(el("div",{style:"display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;"},[
+    el("h2",{style:"margin:0;"},[el("bdi",{},[(I && I.title) || "House"]), " — paid month by month"]),
+    el("button",{class:"btn", onclick:function(){ jeanCloseForms(); STATE.jeanHousePay = {payType:"installment", month:now, amount:I && I.monthly ? I.monthly : "", method:"cash", date:today}; render(); window.scrollTo(0,0); }},["+ Add a house payment"])
   ]));
-  ip.appendChild(buildJeanHouseDocs(I));
-  // down payment
-  var dp = el("div",{style:"margin-top:14px; padding-top:12px; border-top:1px solid var(--line);"});
-  dp.appendChild(el("h3",{style:"margin:0 0 8px; font-size:14px;"},["Down payment" + (I.downPayment ? " — " + money(I.downPayment) : "")]));
-  if (downs.length){
-    downs.forEach(function(d){ dp.appendChild(el("div",{style:"display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px;"},[
-      el("span",{class:"mono"},[d.date || ""]), el("b",{},[money(Number(d.amount) || 0)]), el("span",{style:"color:var(--ink-soft);"},[d.method === "wish" ? "Whish" : "Cash"]),
-      jeanReceiptCell(d), el("button",{class:"icon-btn", title:"Remove", onclick:function(){ jeanDelete(d); }},["✕"])])); });
-  } else {
-    dp.appendChild(el("button",{class:"btn secondary small", onclick:function(){ jeanCloseForms(); STATE.jeanHousePay = {payType:"down", amount:I.downPayment || "", method:"cash", date:today}; render(); window.scrollTo(0,0); }},["Record the down payment"]));
-  }
-  ip.appendChild(dp);
-  // installments month by month
-  var t = el("table",{class:"bw-table", style:"min-width:0; margin-top:12px;"}), b = el("tbody");
-  t.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Paid"]), el("th",{},["Date paid"]), el("th",{},["Status"]), el("th",{},["Invoice"]), el("th",{},[""])])]));
-  var soon = supMonthAdd(today.slice(0,7), 3), hiddenN = HM.filter(function(x){ return x.month > soon; }).length;
-  HM.filter(function(x){ return STATE.jeanHouseAll || x.month <= soon; }).reverse().forEach(function(x){
-    var last = x.pays[x.pays.length - 1];
-    var status = x.done ? el("span",{class:"status-pill paid"},["Paid"]) : x.late ? el("span",{class:"status-pill overdue"},["Late"]) : x.due ? el("span",{class:"status-pill unpaid"},["Due this month"]) : (x.paid ? el("span",{class:"status-pill unpaid"},["Part paid"]) : el("span",{style:"color:var(--ink-faint);"},["Upcoming"]));
-    b.appendChild(el("tr",{style:x.due ? "background:var(--paper);" : ""},[
-      el("td",{style:"font-weight:700;"},[sheetMonthLabel(x.month)]),
-      el("td",{class:"num mono"},[x.paid ? money(x.paid) : "—"]),
-      el("td",{class:"mono"},[x.pays.map(function(p){ return p.date; }).join(", ") || "—"]),
-      el("td",{},[status]),
+  var months = {}; months[now] = true;
+  inst.forEach(function(p){ var m = jeanHousePayMonth(p); if (m) months[m] = true; });
+  var t = el("table",{class:"bw-table", style:"min-width:0;"}), b = el("tbody");
+  t.appendChild(el("thead",{},[el("tr",{},[el("th",{},["Month"]), el("th",{class:"num"},["Paid"]), el("th",{},["Date paid"]), el("th",{},["Invoice"]), el("th",{},[""])])]));
+  Object.keys(months).sort().reverse().forEach(function(m){
+    var ps = inst.filter(function(p){ return jeanHousePayMonth(p) === m; }), paid = sum(ps), last = ps[ps.length - 1];
+    b.appendChild(el("tr",{style:m === now ? "background:var(--paper);" : ""},[
+      el("td",{style:"font-weight:700;"},[sheetMonthLabel(m)]),
+      el("td",{class:"num mono", style:paid ? "color:var(--good); font-weight:700;" : ""},[paid ? money(paid) : "—"]),
+      el("td",{class:"mono"},[ps.map(function(p){ return p.date + (ps.length > 1 ? " (" + money(Number(p.amount) || 0) + ")" : ""); }).join(", ") || "—"]),
       el("td",{},[last ? jeanReceiptCell(last) : ""]),
       el("td",{style:"white-space:nowrap;"},[
-        !x.done ? el("button",{class:"btn secondary small", onclick:function(){ jeanCloseForms(); STATE.jeanHousePay = {payType:"installment", month:x.month, amount:jRound((Number(I.monthly) || 0) - x.paid) || I.monthly, method:"cash", date:today}; render(); window.scrollTo(0,0); }},["Pay"]) : null,
+        el("button",{class:"btn secondary small", onclick:function(){ jeanCloseForms(); STATE.jeanHousePay = {payType:"installment", month:m, amount:"", method:"cash", date:m === now ? today : (m < now ? sheetLastDay(m) : m + "-01")}; render(); window.scrollTo(0,0); }},["+ Add"]),
         last ? el("button",{class:"icon-btn", title:"Remove the last payment of this month", onclick:function(){ jeanDelete(last); }},["✕"]) : null
       ])
     ]));
   });
+  b.appendChild(el("tr",{style:"font-weight:800; background:var(--paper);"},[el("td",{},["Total"]), el("td",{class:"num mono"},[money(sum(inst))]), el("td",{}), el("td",{}), el("td",{})]));
   t.appendChild(b);
-  ip.appendChild(el("h3",{style:"margin:16px 0 0; font-size:14px;"},["Installments — " + money(instPaid) + " paid"]));
   ip.appendChild(el("div",{class:"table-wrap"},[t]));
-  if (hiddenN || STATE.jeanHouseAll) ip.appendChild(el("button",{class:"btn ghost small", style:"margin-top:8px;", onclick:function(){ STATE.jeanHouseAll = !STATE.jeanHouseAll; render(); }},
-    [STATE.jeanHouseAll ? "Show fewer months" : "Show all " + HM.length + " months"]));
+  if (downs.length){
+    ip.appendChild(el("h3",{style:"margin:16px 0 8px; font-size:14px;"},["Down payment"]));
+    downs.forEach(function(d){ ip.appendChild(el("div",{style:"display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px;"},[
+      el("span",{class:"mono"},[d.date || ""]), el("b",{},[money(Number(d.amount) || 0)]), el("span",{style:"color:var(--ink-soft);"},[d.method === "wish" ? "Whish" : "Cash"]),
+      jeanReceiptCell(d), el("button",{class:"icon-btn", title:"Remove", onclick:function(){ jeanDelete(d); }},["✕"])])); });
+  }
   w.appendChild(ip);
+
+  // optional: house details (price, down payment) and the contract
+  var dp = el("div",{class:"panel", style:"margin-top:16px;"});
+  dp.appendChild(el("div",{style:"display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;"},[
+    el("h2",{style:"margin:0;"},["Contract & details"]),
+    el("div",{style:"display:flex; gap:8px; flex-wrap:wrap;"},[
+      !downs.length ? el("button",{class:"btn ghost small", onclick:function(){ jeanCloseForms(); STATE.jeanHousePay = {payType:"down", amount:I && I.downPayment ? I.downPayment : "", method:"cash", date:today}; render(); window.scrollTo(0,0); }},["+ Down payment"]) : null,
+      el("button",{class:"btn ghost small", onclick:function(){ jeanCloseForms(); STATE.jeanHouseEdit = Object.assign({}, I || {}); render(); window.scrollTo(0,0); }},[I ? "Edit details" : "+ Add details (optional)"])
+    ])
+  ]));
+  if (I){
+    var bits = [I.price ? "Price " + money(Number(I.price) || 0) : "", I.downPayment ? "Down payment " + money(Number(I.downPayment) || 0) : "", I.monthly ? "Monthly " + money(Number(I.monthly) || 0) : "", I.note || ""].filter(Boolean);
+    if (bits.length) dp.appendChild(el("div",{style:"font-size:13px; color:var(--ink-soft); margin-top:6px;"},[el("bdi",{},[bits.join(" · ")])]));
+    dp.appendChild(buildJeanHouseDocs(I));
+  } else {
+    dp.appendChild(el("div",{style:"font-size:13px; color:var(--ink-faint); margin-top:6px;"},["Optional — add the house details to upload the contract and see what is left to pay."]));
+  }
+  w.appendChild(dp);
   return w;
 }
 
