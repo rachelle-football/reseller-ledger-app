@@ -3216,7 +3216,8 @@ var AI_MODEL = "gemini-3.5-flash";
 var aiModelPromise = null;
 // App Check (reCAPTCHA v3) proves requests come from this app; Firebase enforces it for AI Logic.
 // The public site key is set by an admin in Team Access → Security.
-function aiSiteKey(){ return (STATE.security && STATE.security.recaptchaSiteKey) || ""; }
+var AI_SITE_KEY = "6LcEGFMuAAAAAJWnEeyxhfPz2G3Acqa8iUW2-On4"; // public reCAPTCHA (Fraud Defense) site key, registered in App Check for rachelle-football.github.io
+function aiSiteKey(){ return AI_SITE_KEY; }
 function getAiModel(){
   if (!aiModelPromise){
     var siteKey = aiSiteKey();
@@ -3225,7 +3226,7 @@ function getAiModel(){
       var appMod = m[0], aiMod = m[1], acMod = m[2];
       var app = appMod.getApps().filter(function(a){ return a.name === "ai-reader"; })[0] || appMod.initializeApp(window.firebaseConfig, "ai-reader");
       if (acMod && !app._rlAppCheck){
-        acMod.initializeAppCheck(app, {provider:new acMod.ReCaptchaV3Provider(siteKey), isTokenAutoRefreshEnabled:true});
+        acMod.initializeAppCheck(app, {provider:new acMod.ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled:true});
         app._rlAppCheck = true;
       }
       var ai = aiMod.getAI(app, {backend:new aiMod.GoogleAIBackend()});
