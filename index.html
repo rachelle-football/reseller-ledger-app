@@ -3213,6 +3213,7 @@ function dataUrlToBlobUrl(url){
    The AI only fills the form; nothing is saved until the person checks it and presses Save. */
 var AI_SDK = "https://www.gstatic.com/firebasejs/12.19.0/";
 var AI_MODEL = "gemini-3.5-flash";
+var AI_MODELS = [AI_MODEL, "gemini-3-flash-preview", "gemini-3.5-flash-lite"];
 var aiModelPromise = null;
 // App Check (reCAPTCHA v3) proves requests come from this app; Firebase enforces it for AI Logic.
 // The public site key is set by an admin in Team Access → Security.
@@ -3230,7 +3231,20 @@ function getAiModel(){
         app._rlAppCheck = true;
       }
       var ai = aiMod.getAI(app, {backend:new aiMod.GoogleAIBackend()});
-      return aiMod.getGenerativeModel(ai, {model:AI_MODEL, generationConfig:{responseMimeType:"application/json", temperature:0}});
+      var cfg = {responseMimeType:"application/json", temperature:0};
+      // If one Gemini model is busy (overloaded / timeout / retired), try the next one.
+      var models = AI_MODELS.map(function(n){ return aiMod.getGenerativeModel(ai, {model:n, generationConfig:cfg}, {timeout:45000}); });
+      return {generateContent:function(parts){
+        var i = 0;
+        var attempt = function(){
+          return models[i].generateContent(parts).catch(function(e){
+            var m = String((e && (e.message || e.code)) || "");
+            if (i < models.length - 1 && /overload|429|500|503|RESOURCE_EXHAUSTED|UNAVAILABLE|timeout|deprecat|not found|404|fetch-error/i.test(m)){ i++; return attempt(); }
+            throw e;
+          });
+        };
+        return attempt();
+      }};
     }).catch(function(e){ aiModelPromise = null; throw e; });
   }
   return aiModelPromise;
