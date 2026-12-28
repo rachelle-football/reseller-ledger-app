@@ -3233,13 +3233,19 @@ function getAiModel(){
       var ai = aiMod.getAI(app, {backend:new aiMod.GoogleAIBackend()});
       var cfg = {responseMimeType:"application/json", temperature:0};
       // If one Gemini model is busy (overloaded / timeout / retired), try the next one.
-      var models = AI_MODELS.map(function(n){ return aiMod.getGenerativeModel(ai, {model:n, generationConfig:cfg}, {timeout:45000}); });
+      // A full handwritten page can take a while, so the first model gets 90 seconds.
+      var models = AI_MODELS.map(function(n, k){ return aiMod.getGenerativeModel(ai, {model:n, generationConfig:cfg}, {timeout:k === 0 ? 90000 : 60000}); });
       return {generateContent:function(parts){
         var i = 0;
         var attempt = function(){
-          return models[i].generateContent(parts).catch(function(e){
+          return models[i].generateContent(parts).then(function(res){
+            aiParse(res.response.text());                      // make sure the answer is readable JSON
+            return res;
+          }).catch(function(e){
             var m = String((e && (e.message || e.code)) || "");
-            if (i < models.length - 1 && /overload|429|500|503|RESOURCE_EXHAUSTED|UNAVAILABLE|timeout|deprecat|not found|404|fetch-error/i.test(m)){ i++; return attempt(); }
+            try{ console.warn("AI model " + AI_MODELS[i] + " failed:", m); }catch(_){}
+            var security = /app.?check|attestation|recaptcha|UNAUTHENTICATED|401/i.test(m);
+            if (i < models.length - 1 && !security){ i++; return attempt(); }   // busy, slow, blocked or unreadable answer: try the next model
             throw e;
           });
         };
@@ -7610,7 +7616,7 @@ function sheetStartUpload(file){
       var m = String((err && (err.message || err.code)) || "");
       D.msg = /quota|429|RESOURCE_EXHAUSTED/i.test(m) ? "The free AI limit was reached for now — try again later, or type the lines below."
             : /app.?check|attestation|401|403|PERMISSION/i.test(m) ? "The AI security check didn't pass — refresh the page (Ctrl+Shift+R) and upload the photo again, or type the lines below."
-            : "The AI couldn't read this photo — type the lines below.";
+            : "The AI couldn't read this photo — type the lines below. (" + m.slice(0, 140) + ")";
       if (!D.rows.length) D.rows = [{name:"", amount:"", currency:"USD", note:""}];
       render();
     });
