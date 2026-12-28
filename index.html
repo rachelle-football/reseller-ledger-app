@@ -7609,7 +7609,7 @@ function sheetStartUpload(file){
       D.reading = false;
       var m = String((err && (err.message || err.code)) || "");
       D.msg = /quota|429|RESOURCE_EXHAUSTED/i.test(m) ? "The free AI limit was reached for now — try again later, or type the lines below."
-            : /app.?check|attestation|401|403|PERMISSION/i.test(m) ? "AI reading is blocked by Firebase settings (App Check) — type the lines below, or ask your developer."
+            : /app.?check|attestation|401|403|PERMISSION/i.test(m) ? "The AI security check didn't pass — refresh the page (Ctrl+Shift+R) and upload the photo again, or type the lines below."
             : "The AI couldn't read this photo — type the lines below.";
       if (!D.rows.length) D.rows = [{name:"", amount:"", currency:"USD", note:""}];
       render();
